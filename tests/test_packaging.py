@@ -22,10 +22,13 @@ def test_release_build_prunes_only_nonessential_qt_platform_plugins() -> None:
     script = (ROOT / "build_release.ps1").read_text(encoding="utf-8")
 
     assert "Optimize-QtPackage" in script
-    assert "translations" in script
+    assert 'Remove-PackageItem (Join-Path $PySideDir "translations")' not in script
     assert "opengl32sw.dll" in script
-    assert "Qt6Quick.dll" in script
-    assert "Qt6Qml.dll" in script
+    assert 'Remove-PackageItem (Join-Path $PySideDir "Qt6Quick.dll")' not in script
+    assert 'Remove-PackageItem (Join-Path $PySideDir "Qt6Qml.dll")' not in script
+    spec = (ROOT / "VideoDownloadKing.spec").read_text(encoding="utf-8")
+    assert "'PySide6.QtWebEngineCore'" not in spec.split("excluded_modules =", 1)[1]
+    assert "'PySide6.QtWebChannel'" not in spec.split("excluded_modules =", 1)[1]
     assert "Qt6Pdf.dll" in script
     assert '$_ .Name -ne "qwindows.dll"' not in script
     assert '$_.Name -ne "qwindows.dll"' in script

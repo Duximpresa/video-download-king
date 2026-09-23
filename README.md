@@ -1,4 +1,4 @@
-# Video Download King 0.8.6
+# Video Download King 0.8.7
 
 面向 Windows 11 的中文桌面视频下载器。支持 YouTube 单视频、Instagram 单个 Reel/视频帖子、TikTok 单视频、X 单条视频帖子、哔哩哔哩单稿件/多分P、抖音单视频/图集，以及小红书单篇视频/图文。YouTube、Instagram、TikTok 与 X 使用 `yt-dlp`，B站、抖音和小红书提供独立自研下载引擎。
 
@@ -7,9 +7,10 @@
 ## 第一版功能
 
 - 主界面页面支持垂直滚动，窗口高度不足时仍可访问底部控件，最低适配 1280x720 使用场景
-- 发布构建使用固定 PyInstaller spec，并裁剪未使用的 Qt Quick/QML/Pdf/translations 文件以减小 ZIP 体积
+- 发布构建使用固定 PyInstaller spec，保留内置浏览器所需的 QtWebEngine、WebChannel、QML 和语言资源
 - 独立“抖音下载”页面，支持视频、图集、短链接和分享文本
 - 抖音视频可选择自研引擎或 `yt-dlp`，失败时询问是否切换
+- 自研抖音接口遇到请求校验时，自动用内置 QtWebEngine 加载公开作品页解析；无需安装浏览器。页面仍需登录或验证时会明确提示，原视频保持不转码。
 - 自研引擎列出分析到的真实视频版本，显示分辨率、码率、编码和水印状态，并支持图集及实况片段
 - 抖音独立 Netscape `cookies.txt` 设置
 
@@ -88,13 +89,13 @@ Deno 是 yt-dlp 官方推荐的 YouTube JavaScript 挑战运行时，程序会�
 ## 构建便携版
 
 ```powershell
-.\build_release.ps1 -Version 0.8.6
+.\build_release.ps1 -Version 0.8.7
 ```
 
 脚本会先运行测试，再使用 PyInstaller 生成目录版程序，并创建：
 
 ```text
-release/VideoDownloadKing-v0.8.6-Windows-x64.zip
+release/VideoDownloadKing-v0.8.7-Windows-x64.zip
 ```
 
 便携版必须先完整解压 ZIP，再双击根目录的 `VideoDownloadKing.exe`；不要在压缩包预览窗口中直接运行单个 EXE。程序不依赖系统 Python、FFmpeg 或 PATH。若 Windows 11 明确显示 SmartScreen / Smart App Control 拦截，请先核对下载来源为本项目 GitHub Release，并用发布页提供的 SHA256 校验完整性；当前个人发布包尚未购买商业代码签名证书。

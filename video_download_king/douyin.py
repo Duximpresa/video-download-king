@@ -7,6 +7,8 @@ import random
 import re
 import shutil
 import string
+import sys
+import tempfile
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -28,7 +30,8 @@ from .models import (
     TaskProgress,
 )
 from .platforms import validate_douyin_url
-from .processes import ProcessCancelled
+from .processes import ProcessCancelled, ProcessRunner
+from .paths import app_root
 from .utils import render_filename_template, sanitize_filename, unique_path
 
 
@@ -174,9 +177,11 @@ class DouyinService:
         self.cancelled = False
         self.user_agent = random.choice(_USER_AGENTS)
         self.xbogus = XBogus(self.user_agent)
+        self.browser_runner = ProcessRunner()
 
     def cancel(self) -> None:
         self.cancelled = True
+        self.browser_runner.cancel()
 
     def analyze(self, request: DouyinDownloadRequest, on_log: LogCallback | None = None) -> DouyinMediaInfo:
         self.cancelled = False
@@ -196,14 +201,43 @@ class DouyinService:
                         raise RuntimeError(f"抖音短链接解析失败：HTTP {response.status}")
                     url = str(response.url)
             media_id = self._extract_id(url)
-            detail = await self._get_detail(
-                session,
-                media_id,
-                cookies,
-                request_proxy,
-                on_log,
-            )
+            try:
+                detail = await self._get_detail(session, media_id, cookies, request_proxy, on_log)
+            except ProcessCancelled:
+                raise
+            except RuntimeError as exc:
+                on_log(f"{exc}；正在通过内置浏览器加载作品页面")
+                detail = await asyncio.to_thread(self._browser_detail, media_id, cookies, request)
         return self._media_from_detail(url, detail)
+
+    def _browser_detail(
+        self, media_id: str, cookies: dict[str, str], request: DouyinDownloadRequest,
+    ) -> dict[str, Any]:
+        if self.cancelled:
+            raise ProcessCancelled("任务已取消")
+        proxy = request.proxy.url() or ""
+        if proxy.lower().startswith("socks4:"):
+            raise RuntimeError("抖音浏览器解析不支持 SOCKS4，请使用 SOCKS5 或 HTTP 代理")
+        timeout = max(45, request.timeout)
+        with tempfile.TemporaryDirectory(prefix="vdk-douyin-") as folder:
+            source, target = Path(folder) / "request.json", Path(folder) / "detail.json"
+            source.write_text(json.dumps({
+                "media_id": media_id, "cookies": cookies, "proxy": proxy, "timeout": timeout,
+            }), encoding="utf-8")
+            command = [sys.executable]
+            if getattr(sys, "frozen", False):
+                command += ["--douyin-browser"]
+            else:
+                command += [str(app_root() / "main.py"), "--douyin-browser"]
+            code, _ = self.browser_runner.run(command + [str(source), str(target)], timeout=timeout + 10)
+            if self.cancelled:
+                raise ProcessCancelled("任务已取消")
+            if code or not target.is_file():
+                raise RuntimeError("抖音网页解析未取得作品：页面可能需要登录或验证，请在浏览器确认该链接可播放后重试")
+            detail = json.loads(target.read_text(encoding="utf-8"))
+            if not isinstance(detail, dict) or str(detail.get("aweme_id")) != media_id:
+                raise RuntimeError("抖音网页返回的作品与请求不一致，请重新分析")
+            return detail
 
     @staticmethod
     def _proxy_options(proxy: str | None) -> tuple[ProxyConnector | None, str | None]:
@@ -298,6 +332,8 @@ class DouyinService:
                 try:
                     async with session.get(url, headers={"User-Agent": ua}, proxy=proxy) as response:
                         body = await response.read()
+                        if response.status == 403 and b"ArgusSecurityPlugin" in body:
+                            raise RuntimeError("抖音详情接口被平台请求校验拒绝（HTTP 403），并非确定的 Cookie 失效")
                         if response.status == 200 and body:
                             data = json.loads(body.decode("utf-8"))
                             detail = data.get("aweme_detail")

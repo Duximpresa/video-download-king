@@ -30,8 +30,6 @@ excluded_modules = [
     'PySide6.QtSvg',
     'PySide6.QtTest',
     'PySide6.QtTextToSpeech',
-    'PySide6.QtWebChannel',
-    'PySide6.QtWebEngineCore',
     'PySide6.QtWebEngineQuick',
     'PySide6.QtWebEngineWidgets',
     'PySide6.QtWebSockets',

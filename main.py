@@ -28,6 +28,10 @@ def _report_startup_error(details: str) -> None:
 
 
 def main() -> int:
+    if len(sys.argv) == 4 and sys.argv[1] == "--douyin-browser":
+        from video_download_king.douyin_browser import run as run_browser
+
+        return run_browser(sys.argv[2], sys.argv[3])
     try:
         from video_download_king.app import run
 

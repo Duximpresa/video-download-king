@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.8.6"
+    [string]$Version = "0.8.7"
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,13 +55,8 @@ function Optimize-QtPackage {
         return
     }
 
-    Remove-PackageItem (Join-Path $PySideDir "translations")
+    # QtWebEngine requires its resources and qtwebengine_locales in portable builds.
     Remove-PackageItem (Join-Path $PySideDir "opengl32sw.dll")
-    Remove-PackageItem (Join-Path $PySideDir "Qt6Quick.dll")
-    Remove-PackageItem (Join-Path $PySideDir "Qt6Qml.dll")
-    Remove-PackageItem (Join-Path $PySideDir "Qt6QmlMeta.dll")
-    Remove-PackageItem (Join-Path $PySideDir "Qt6QmlModels.dll")
-    Remove-PackageItem (Join-Path $PySideDir "Qt6QmlWorkerScript.dll")
     Remove-PackageItem (Join-Path $PySideDir "Qt6Pdf.dll")
 
     $PlatformsDir = Join-Path $PySideDir "plugins\platforms"
