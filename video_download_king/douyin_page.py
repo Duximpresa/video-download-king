@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .duplicates import DuplicateDownloadWorker, DuplicatePrompt
 from .config import AppSettings, SettingsStore
 from .cookie_status import inspect_cookie_status
 from .douyin_workers import DouyinAnalyzeWorker, DouyinDownloadWorker
@@ -274,6 +275,8 @@ class DouyinPage(QWidget):
         worker.engine_fallback_requested.connect(self._ask_engine_fallback)
 
     def _start_worker(self, worker, run_slot) -> None:
+        if isinstance(worker, DuplicateDownloadWorker):
+            DuplicatePrompt(self, worker)
         thread = QThread(self)
         self.thread = thread
         self.worker = worker
@@ -385,8 +388,9 @@ class DouyinPage(QWidget):
             self.stage_progress.setRange(0, 100)
             self.stage_progress.setValue(100)
             listing = "\n".join(str(path) for path in result.output_files)
-            self.progress_label.setText(f"完成：{result.output_files[0] if result.output_files else '任务完成'}")
-            self._append_log(f"下载完成\n输出文件：\n{listing}")
+            self.progress_label.setText(f"{result.message}：{result.output_files[0] if result.output_files else '任务完成'}")
+            completion = result.message if "跳过" in result.message else "下载完成"
+            self._append_log(f"{completion}\n输出文件：\n{listing}")
         elif result.error_category == "已取消":
             self.progress_label.setText("任务已取消")
             self._append_log("任务已取消")

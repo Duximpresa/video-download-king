@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
+from .duplicates import DuplicateDownloadWorker, DuplicatePrompt
 from .config import AppSettings, SettingsStore
 from .cookie_status import inspect_cookie_status
 from .models import TaskProgress, TaskResult, XiaohongshuDownloadRequest, XiaohongshuMediaInfo
@@ -171,6 +172,8 @@ class XiaohongshuPage(QWidget):
         worker = XiaohongshuDownloadWorker(request); self._start(worker, worker.run); worker.progress.connect(self._progress); worker.completed.connect(self._complete)
 
     def _start(self, worker, entry) -> None:
+        if isinstance(worker, DuplicateDownloadWorker):
+            DuplicatePrompt(self, worker)
         thread = QThread(self); self.thread = thread; self.worker = worker; worker.moveToThread(thread); thread.started.connect(entry); self.cancel_requested.connect(worker.cancel, Qt.DirectConnection); worker.log.connect(self.log.appendPlainText); worker.finished.connect(thread.quit); worker.finished.connect(worker.deleteLater); thread.finished.connect(thread.deleteLater); thread.finished.connect(self._thread_finished); thread.start()
 
     def _analysis_complete(self, media: XiaohongshuMediaInfo) -> None:

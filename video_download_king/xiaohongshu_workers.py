@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, Signal, Slot
 
+from .duplicates import DuplicateDownloadWorker, staged_download
 from .errors import categorize_error
 from .models import TaskResult, XiaohongshuDownloadRequest
 from .processes import ProcessCancelled
@@ -35,7 +36,7 @@ class XiaohongshuAnalyzeWorker(QObject):
         self.service.cancel()
 
 
-class XiaohongshuDownloadWorker(QObject):
+class XiaohongshuDownloadWorker(DuplicateDownloadWorker):
     log = Signal(str)
     progress = Signal(object)
     completed = Signal(object)
@@ -48,6 +49,7 @@ class XiaohongshuDownloadWorker(QObject):
         self._last_total = 0.0
 
     @Slot()
+    @staged_download
     def run(self) -> None:
         try:
             def progress(item) -> None:
@@ -56,8 +58,11 @@ class XiaohongshuDownloadWorker(QObject):
                     item.total_percent = self._last_total
                 self.progress.emit(item)
 
+            if self.request.media is None:
+                self.request.media = self.service.analyze(self.request, self.log.emit)
             files = self.service.download(self.request, progress, self.log.emit)
-            self.completed.emit(TaskResult(True, "下载完成", files[0] if files else None, files))
+            files = self.publish(files, gallery=bool(self.request.media and self.request.media.media_type == "gallery"))
+            self.completed.emit(TaskResult(True, self.publication_message, files[0] if files else None, files))
         except ProcessCancelled:
             self.completed.emit(TaskResult(False, "任务已取消", error_category="已取消"))
         except Exception as exc:
@@ -67,4 +72,5 @@ class XiaohongshuDownloadWorker(QObject):
 
     @Slot()
     def cancel(self) -> None:
+        self.cancel_duplicate()
         self.service.cancel()

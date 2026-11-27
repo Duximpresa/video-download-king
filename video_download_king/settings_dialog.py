@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from .config import AppSettings
 from .models import ProxyConfig
 from .network_test import NetworkTestWorker
+from .ytdlp_versions_dialog import YtDlpVersionsDialog
 
 
 class SettingsDialog(QDialog):
@@ -39,6 +40,16 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._build_bilibili_cookie_tab(settings), "B站登录")
         tabs.addTab(self._build_xiaohongshu_cookie_tab(settings), "小红书登录")
         tabs.addTab(self._build_network_tab(settings), "网络")
+        versions_page = QWidget()
+        versions_layout = QVBoxLayout(versions_page)
+        versions_hint = QLabel("更新 yt-dlp 并保留旧版本，或切换回本机历史版本。\n使用当前代理设置；请先结束所有分析和下载任务。")
+        versions_hint.setWordWrap(True)
+        self.versions_button = QPushButton("管理 yt-dlp 版本…")
+        self.versions_button.clicked.connect(self._open_versions)
+        versions_layout.addWidget(versions_hint)
+        versions_layout.addWidget(self.versions_button)
+        versions_layout.addStretch()
+        tabs.addTab(versions_page, "yt-dlp")
 
         self.dialog_buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         self.dialog_buttons.button(QDialogButtonBox.Save).setText("保存")
@@ -49,6 +60,25 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(tabs)
         layout.addWidget(self.dialog_buttons)
+
+    def _open_versions(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        owner = self.parent()
+        if owner is not None and (
+            getattr(owner, "thread", None)
+            or any(getattr(owner, name, None) is not None and getattr(owner, name).is_busy()
+                   for name in ("douyin_page", "xiaohongshu_page", "bilibili_page"))
+        ):
+            QMessageBox.information(self, "任务运行中", "请先结束分析和下载任务，再更新或切换 yt-dlp。")
+            return
+        try:
+            proxy = self._proxy_from_form()
+            proxy.url()
+        except ValueError as exc:
+            QMessageBox.warning(self, "代理设置无效", str(exc))
+            return
+        YtDlpVersionsDialog(proxy, self.timeout.value(), self).exec()
 
     def _build_proxy_tab(self, settings: AppSettings) -> QWidget:
         page = QWidget()

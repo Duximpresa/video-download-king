@@ -122,11 +122,52 @@ def _all_urls(*sources: Any) -> tuple[str, ...]:
         sorted(
             result,
             key=lambda value: (
-                any(marker in value.lower() for marker in ("watermark=1", "playwm", "owner_watermark")),
+                _is_watermarked_url(value),
                 ".webp" in urlparse(value).path.lower(),
             ),
         )
     )
+
+
+def _is_watermarked_url(url: str) -> bool:
+    return any(marker in url.lower() for marker in (
+        "tplv-dy-water", "dy-water", "owner_watermark", "watermark_image",
+        "watermark=1", "playwm",
+    ))
+
+
+def _gallery_image_urls(item: dict[str, Any]) -> tuple[tuple[str, ...], bool]:
+    """Rank original sources and keep watermark fallbacks out of clean downloads."""
+    sources = (
+        (item.get("watermark_free_download_url_list"), item, False),
+        (item.get("origin_image"), item.get("origin_image"), False),
+        (item.get("display_image"), item.get("display_image"), False),
+        (item, item, False),
+        (item.get("download_url"), item.get("download_url"), True),
+        (item.get("download_addr"), item.get("download_addr"), True),
+        (item.get("download_url_list"), item, True),
+        (item.get("owner_watermark_image"), item.get("owner_watermark_image"), True),
+    )
+    entries = []
+    for rank, (source, metadata, fallback) in enumerate(sources):
+        metadata = metadata if isinstance(metadata, dict) else {}
+
+        def dimension(value: Any) -> int:
+            try:
+                return max(0, int(float(str(value))))
+            except (ValueError, TypeError, OverflowError):
+                return 0
+
+        width = dimension(metadata.get("width") or metadata.get("w"))
+        height = dimension(metadata.get("height") or metadata.get("h"))
+        pixels = width * height if width and height else width or height
+        for url in _urls(source):
+            marked = fallback or _is_watermarked_url(url)
+            entries.append(((marked, -pixels, rank, ".webp" in urlparse(url).path.lower()), url))
+    clean = [entry for entry in entries if not entry[0][0]]
+    chosen = clean or entries
+    urls = tuple(dict.fromkeys(url for _, url in sorted(chosen, key=lambda entry: entry[0])))
+    return urls, bool(entries and not clean)
 
 
 def _gallery_items(data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -365,18 +406,9 @@ class DouyinService:
         gallery_items = _gallery_items(data)
         gallery_assets: list[DouyinAsset] = []
         for index, item in enumerate(gallery_items, start=1):
-            image_urls = _all_urls(
-                item.get("watermark_free_download_url_list"),
-                item,
-                item.get("origin_image"),
-                item.get("display_image"),
-                item.get("download_url"),
-                item.get("download_addr"),
-                item.get("download_url_list"),
-                item.get("owner_watermark_image"),
-            )
+            image_urls, watermarked = _gallery_image_urls(item)
             if image_urls:
-                gallery_assets.append(DouyinAsset("image", image_urls, index=index))
+                gallery_assets.append(DouyinAsset("image", image_urls, index=index, watermarked=watermarked))
             live_video = item.get("video") if isinstance(item.get("video"), dict) else {}
             live_urls = _all_urls(
                 live_video.get("play_addr_h264"),
@@ -510,6 +542,8 @@ class DouyinService:
         total = len(tasks)
         async with aiohttp.ClientSession(headers=headers, timeout=timeout, connector=connector) as session:
             for item_index, (asset, path) in enumerate(tasks):
+                if asset.kind == "image" and asset.watermarked:
+                    on_log(f"警告：第 {asset.index} 张图片仅返回带水印或无法确认无水印的地址")
                 try:
                     saved = await self._download_asset(
                         session,

@@ -45,6 +45,66 @@ def app() -> QApplication:
     return QApplication.instance() or QApplication([])
 
 
+def test_duplicate_gallery_prompt_runs_in_main_thread_once(tmp_path):
+    from PySide6.QtCore import QEventLoop, QThread, QTimer
+    from PySide6.QtWidgets import QMessageBox, QWidget
+    from video_download_king.duplicates import DuplicatePrompt
+    from video_download_king.models import XiaohongshuDownloadRequest
+    from video_download_king.xiaohongshu_workers import XiaohongshuDownloadWorker
+
+    application = app()
+    parent = QWidget()
+    old_album = tmp_path / "图集"
+    old_album.mkdir()
+    (old_album / "01.jpg").write_bytes(b"old")
+    media = XiaohongshuMediaInfo("url", "1", "title", media_type="gallery")
+    worker = XiaohongshuDownloadWorker(XiaohongshuDownloadRequest("url", tmp_path, media=media))
+    def download(request, *args):
+        album = request.output_dir / "图集"
+        album.mkdir()
+        files = [album / "01.jpg", album / "02.jpg"]
+        for path in files:
+            path.write_bytes(b"new")
+        return files
+    worker.service.download = download
+    prompt = DuplicatePrompt(parent, worker)
+    results = []
+    worker.completed.connect(results.append)
+    loop = QEventLoop()
+    thread = QThread()
+    worker.moveToThread(thread)
+    thread.started.connect(worker.run)
+    worker.finished.connect(thread.quit)
+    thread.finished.connect(loop.quit)
+    prompts = []
+    timer = QTimer()
+    def choose():
+        for widget in application.topLevelWidgets():
+            if isinstance(widget, QMessageBox) and widget.isVisible():
+                prompts.append(widget.text())
+                assert QThread.currentThread() == application.thread()
+                next(button for button in widget.buttons() if button.text() == "保留两份").click()
+    timer.timeout.connect(choose)
+    timer.start(10)
+    timeout = QTimer()
+    timeout.setSingleShot(True)
+    timeout.timeout.connect(loop.quit)
+    timeout.start(5000)
+    thread.start()
+    loop.exec()
+    timer.stop()
+    timeout.stop()
+    worker.cancel_duplicate()
+    thread.quit()
+    assert thread.wait(2000)
+    assert len(prompts) == 1
+    assert "整个合集" in prompts[0]
+    assert results[0].success
+    assert (old_album / "01.jpg").read_bytes() == b"old"
+    assert (tmp_path / "图集 (1)" / "02.jpg").read_bytes() == b"new"
+    parent.deleteLater()
+
+
 def test_xiaohongshu_tabs_follow_bilibili(monkeypatch) -> None:
     app()
     monkeypatch.setattr(
@@ -59,7 +119,7 @@ def test_xiaohongshu_tabs_follow_bilibili(monkeypatch) -> None:
     dialog = SettingsDialog(AppSettings())
     settings_tabs = dialog.findChild(QTabWidget)
     assert [settings_tabs.tabText(i) for i in range(settings_tabs.count())] == [
-        "代理", "YouTube / Instagram / TikTok / X 登录", "抖音登录", "B站登录", "小红书登录", "网络"
+        "代理", "YouTube / Instagram / TikTok / X 登录", "抖音登录", "B站登录", "小红书登录", "网络", "yt-dlp"
     ]
     assert "TikTok" in window.url_edit.placeholderText()
 

@@ -8,6 +8,7 @@ from threading import Event
 from PySide6.QtCore import QObject, Signal, Slot
 
 from .douyin import DouyinService, resolve_douyin_output_dir
+from .duplicates import DuplicateDownloadWorker, staged_download
 from .errors import categorize_error
 from .models import (
     DouyinDownloadRequest,
@@ -134,7 +135,7 @@ class DouyinAnalyzeWorker(QObject):
         self._decision_event.set()
 
 
-class DouyinDownloadWorker(QObject):
+class DouyinDownloadWorker(DuplicateDownloadWorker):
     log = Signal(str)
     progress = Signal(object)
     completed = Signal(object)
@@ -151,6 +152,7 @@ class DouyinDownloadWorker(QObject):
         self._last_total_percent = 0.0
 
     @Slot()
+    @staged_download
     def run(self) -> None:
         try:
             engine = self.request.download_engine
@@ -170,11 +172,15 @@ class DouyinDownloadWorker(QObject):
                 self.log.emit(f"用户已确认，切换到 {'yt-dlp' if other == 'yt_dlp' else '自研引擎'} 重试")
                 files = self._run_engine(other)
 
+            media = self.request.media
+            gallery = bool(files and media and media.media_type == "gallery"
+                           and files[0].parent != resolve_douyin_output_dir(self.request, media.author))
+            files = self.publish(files, gallery=gallery)
             self.progress.emit(TaskProgress("完成", 100, 100))
             self.completed.emit(
                 TaskResult(
                     True,
-                    "下载完成",
+                    self.publication_message,
                     files[0] if files else None,
                     files,
                 )
@@ -257,6 +263,7 @@ class DouyinDownloadWorker(QObject):
 
     @Slot()
     def cancel(self) -> None:
+        self.cancel_duplicate()
         self._allow_engine_fallback = False
         self._decision_event.set()
         self.native.cancel()

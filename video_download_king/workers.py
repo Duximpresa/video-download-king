@@ -5,6 +5,7 @@ from threading import Event
 
 from PySide6.QtCore import QObject, Signal, Slot
 
+from .duplicates import DuplicateDownloadWorker, staged_download
 from .errors import categorize_error, user_facing_error
 from .models import DownloadRequest, MediaInfo, TaskProgress, TaskResult
 from .platforms import validate_first_version_url
@@ -76,7 +77,7 @@ class HardwareDetectionWorker(QObject):
         self.service.runner.cancel()
 
 
-class DownloadWorker(QObject):
+class DownloadWorker(DuplicateDownloadWorker):
     log = Signal(str)
     progress = Signal(object)
     completed = Signal(object)
@@ -92,6 +93,7 @@ class DownloadWorker(QObject):
         self._allow_fallback = False
 
     @Slot()
+    @staged_download
     def run(self) -> None:
         try:
             platform = validate_first_version_url(self.request.url)
@@ -166,7 +168,11 @@ class DownloadWorker(QObject):
                 for path in [result_path, *artifacts.cover_paths, *artifacts.subtitle_paths]
                 if path is not None
             ]
-            self.completed.emit(TaskResult(True, "下载完成", result_path, output_files))
+            if source and source != result_path and source.exists():
+                output_files.append(source)
+            published = self.publish(output_files)
+            final_media = published[output_files.index(result_path)] if result_path in output_files else None
+            self.completed.emit(TaskResult(True, self.publication_message, final_media, published))
         except ProcessCancelled:
             self.completed.emit(TaskResult(False, "任务已取消", error_category="已取消"))
         except Exception as exc:
@@ -179,6 +185,7 @@ class DownloadWorker(QObject):
 
     @Slot()
     def cancel(self) -> None:
+        self.cancel_duplicate()
         self._allow_fallback = False
         self._fallback_event.set()
         self.downloader.cancel()

@@ -400,7 +400,8 @@ def test_instagram_download_uses_platform_directory(tmp_path: Path) -> None:
     results = []
     worker.completed.connect(results.append)
     worker.run()
-    assert downloader.output_dir == tmp_path / "Instagram"
+    assert downloader.output_dir.name == "Instagram"
+    assert results[0].output_files == [tmp_path / "Instagram" / "video.mp4"]
     assert results and results[0].success
 
 
@@ -432,7 +433,8 @@ def test_tiktok_download_uses_platform_directory(tmp_path: Path) -> None:
     results = []
     worker.completed.connect(results.append)
     worker.run()
-    assert downloader.output_dir == tmp_path / "TikTok"
+    assert downloader.output_dir.name == "TikTok"
+    assert results[0].output_files == [tmp_path / "TikTok" / "video.mp4"]
     assert results and results[0].success
 
 

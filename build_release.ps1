@@ -1,10 +1,17 @@
 param(
-    [string]$Version = "0.8.7"
+    [string]$Version = "0.8.8"
 )
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
+if ($Version -notmatch '^\d+\.\d+\.\d+$') {
+    throw "Invalid release version: $Version"
+}
+$CodeVersion = (python -c "from video_download_king import __version__; print(__version__)").Trim()
+if ($LASTEXITCODE -ne 0 -or $CodeVersion -ne $Version) {
+    throw "Release version must match code version: $CodeVersion"
+}
 
 $PythonPrefix = (python -c "import sys; print(sys.prefix)").Trim()
 $PythonLibraryBin = Join-Path $PythonPrefix "Library\bin"
@@ -40,6 +47,11 @@ function Remove-PackageItem {
     )
 
     if (Test-Path $Path) {
+        $Resolved = [System.IO.Path]::GetFullPath($Path)
+        $ReleaseRoot = [System.IO.Path]::GetFullPath((Join-Path $Root "release")) + [System.IO.Path]::DirectorySeparatorChar
+        if (-not $Resolved.StartsWith($ReleaseRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to remove path outside release directory: $Resolved"
+        }
         Remove-Item -LiteralPath $Path -Recurse -Force
     }
 }
@@ -68,13 +80,15 @@ function Optimize-QtPackage {
 }
 
 python -m pytest
+if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
 python -m PyInstaller --noconfirm --clean VideoDownloadKing.spec
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed" }
 
 $PackageName = "VideoDownloadKing-v$Version-Windows-x64"
 $PackageDir = Join-Path $Root "release\$PackageName"
 $Archive = Join-Path $Root "release\$PackageName.zip"
-Remove-Item -Recurse -Force $PackageDir -ErrorAction SilentlyContinue
-Remove-Item -Force $Archive -ErrorAction SilentlyContinue
+Remove-PackageItem $PackageDir
+Remove-PackageItem $Archive
 New-Item -ItemType Directory -Force $PackageDir | Out-Null
 
 Copy-Item "dist\VideoDownloadKing\*" $PackageDir -Recurse
@@ -84,7 +98,7 @@ foreach ($Item in $RuntimePackageFiles) {
     New-Item -ItemType Directory -Force (Split-Path -Parent $Destination) | Out-Null
     Copy-Item -LiteralPath $Item -Destination $Destination
 }
-Copy-Item "README.md","THIRD_PARTY_NOTICES.md" $PackageDir
+Copy-Item "README.md","CHANGELOG.md","THIRD_PARTY_NOTICES.md" $PackageDir
 New-Item -ItemType Directory -Force (Join-Path $PackageDir "config"),(Join-Path $PackageDir "downloads") | Out-Null
 $UnexpectedFiles = Get-ChildItem -LiteralPath $PackageDir -Recurse -File |
     Where-Object {

@@ -142,6 +142,51 @@ def test_detail_parses_gallery_originals_and_live_photos() -> None:
     assert media.gallery_assets[0].urls[0].endswith("01.jpg")
 
 
+@pytest.mark.parametrize("container", ["images", "image_post_info"])
+def test_gallery_watermark_template_never_beats_clean_webp(container: str) -> None:
+    images = [{
+        "url_list": ["https://cdn.example/clean.webp?sign=original"],
+        "display_image": {"url_list": ["https://cdn.example/a~tplv-dy-water-v2.jpeg"]},
+        "owner_watermark_image": {"url_list": ["https://cdn.example/opaque.jpg"]},
+        "download_url_list": ["https://cdn.example/download.jpg"],
+    }]
+    detail = {container: {"images": images} if container == "image_post_info" else images}
+    asset = DouyinService._media_from_detail(VIDEO_URL, detail).gallery_assets[0]
+    assert asset.urls == ("https://cdn.example/clean.webp?sign=original",)
+    assert not asset.watermarked
+
+
+def test_gallery_ranks_clean_original_resolution_and_keeps_backup_cdns() -> None:
+    detail = {"images": [{
+        "watermark_free_download_url_list": ["https://cdn.example/free.jpg"],
+        "width": 720, "height": 1280,
+        "origin_image": {"width": "1440", "height": 2560, "url_list": [
+            "https://cdn.example/original.webp?sign=untouched",
+            "https://backup.example/original.webp?sign=untouched",
+        ]},
+        "display_image": {"width": 1080, "height": 1920, "url_list": ["https://cdn.example/display.jpg"]},
+        "download_addr": {"width": 2160, "height": 3840, "url_list": ["https://cdn.example/opaque.jpg"]},
+    }]}
+    asset = DouyinService._media_from_detail(VIDEO_URL, detail).gallery_assets[0]
+    assert asset.urls == (
+        "https://cdn.example/original.webp?sign=untouched",
+        "https://backup.example/original.webp?sign=untouched",
+        "https://cdn.example/display.jpg",
+        "https://cdn.example/free.jpg",
+    )
+
+
+@pytest.mark.parametrize("source", [
+    {"owner_watermark_image": {"url_list": ["https://cdn.example/opaque.jpg"]}},
+    {"url_list": ["https://cdn.example/a~tplv-dy-water.jpeg"]},
+    {"download_url_list": ["https://cdn.example/download.jpg"]},
+])
+def test_gallery_marks_watermark_only_sources(source: dict) -> None:
+    asset = DouyinService._media_from_detail(VIDEO_URL, {"images": [source]}).gallery_assets[0]
+    assert asset.watermarked
+    assert len(asset.urls) == 1
+
+
 def test_ytdlp_request_maps_douyin_quality() -> None:
     request = DouyinDownloadRequest(
         url=VIDEO_URL,

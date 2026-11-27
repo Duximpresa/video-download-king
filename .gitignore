@@ -11,3 +11,6 @@ config/settings.json
 config/settings.json.corrupt-*
 runtime/ffmpeg/
 runtime/deno/
+runtime/yt-dlp/versions/
+runtime/yt-dlp/update-*/
+runtime/yt-dlp/switch-*/

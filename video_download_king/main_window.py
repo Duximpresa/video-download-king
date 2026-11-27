@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
 )
 
+from .duplicates import DuplicateDownloadWorker, DuplicatePrompt
 from .config import AppSettings, SettingsStore
 from .cookie_status import inspect_cookie_status
 from .douyin_page import DouyinPage
@@ -724,6 +725,8 @@ class MainWindow(QMainWindow):
             self.worker.resolve_gpu_fallback(answer == QMessageBox.Yes)
 
     def _start_worker(self, worker, run_slot) -> None:
+        if isinstance(worker, DuplicateDownloadWorker):
+            DuplicatePrompt(self, worker)
         thread = QThread(self)
         self.thread = thread
         self.worker = worker
@@ -860,9 +863,10 @@ class MainWindow(QMainWindow):
             self.stage_progress.setRange(0, 100)
             self.stage_progress.setValue(100)
             files = result.output_files or ([result.output_path] if result.output_path else [])
-            self.progress_label.setText(f"完成：{files[0] if files else '任务完成'}")
+            self.progress_label.setText(f"{result.message}：{files[0] if files else '任务完成'}")
             listing = "\n".join(str(path) for path in files)
-            self._append_log(f"下载完成\n输出文件：\n{listing}")
+            completion = result.message if "跳过" in result.message else "下载完成"
+            self._append_log(f"{completion}\n输出文件：\n{listing}")
         elif result.error_category == "已取消":
             self.progress_label.setText("任务已取消")
             self._append_log("任务已取消")

@@ -18,7 +18,7 @@
 ## yt-dlp
 
 - 项目：https://github.com/yt-dlp/yt-dlp
-- 当前随附版本：2026.03.17
+- 当前发布包随附版本：2026.11.23
 - 许可证：Unlicense
 
 ## FFmpeg
@@ -45,6 +45,7 @@
 
 - 项目：https://github.com/jiji262/douyin-downloader
 - 参考提交：`dc7e967b1680cf18beae9857fb99eb43fe0aeee6`
+- 图集资源排序补充参考：`d50a5a4408d67a5f1e005954ad56fc6b2a7f0959`（2026-09-16 检查）；识别图片水印模板、按来源与分辨率排序，并额外限制无水印资源的回退范围。
 - 用途：抖音单作品接口、资源选择和下载流程的参考实现
 - 2026-09-23 核对上游 `9874f413b2c1f8ad6e731b26e3e05f402fc964f8`：其单作品 API 仍受 Argus 校验限制；参考其确定性 403 分类，本项目另行实现 QtWebEngine 正常页面请求回退。
 - 许可证：MIT

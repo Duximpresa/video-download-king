@@ -7,6 +7,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView,QCheckBox,QComboBox,QFileDialog,QGridLayout,QGroupBox,QHBoxLayout,QHeaderView,QLabel,QLineEdit,QMessageBox,QPlainTextEdit,QProgressBar,QPushButton,QSizePolicy,QTableWidget,QTableWidgetItem,QTreeWidget,QTreeWidgetItem,QVBoxLayout,QWidget)
 
 from .bilibili_workers import BilibiliAnalyzeWorker, BilibiliDownloadWorker
+from .duplicates import DuplicateDownloadWorker, DuplicatePrompt
 from .config import AppSettings, SettingsStore
 from .cookie_status import inspect_cookie_status
 from .models import BilibiliDownloadRequest,BilibiliMediaInfo,TaskProgress,TaskResult
@@ -75,7 +76,9 @@ class BilibiliPage(QWidget):
         except ValueError as exc: QMessageBox.warning(self,"无法下载",str(exc)); return
         self._analysis_running=False; self._set_busy(True,"正在启动 B站下载..."); worker=BilibiliDownloadWorker(request); self._start(worker,worker.run); worker.progress.connect(self._progress); worker.completed.connect(self._complete)
     def _start(self,worker,entry):
-        thread=QThread(self); self.thread=thread; self.worker=worker; worker.moveToThread(thread); thread.started.connect(entry); self.cancel_requested.connect(worker.cancel); worker.log.connect(self.log.appendPlainText); worker.finished.connect(thread.quit); worker.finished.connect(worker.deleteLater); thread.finished.connect(thread.deleteLater); thread.finished.connect(self._thread_finished); thread.start()
+        if isinstance(worker, DuplicateDownloadWorker):
+            DuplicatePrompt(self, worker)
+        thread=QThread(self); self.thread=thread; self.worker=worker; worker.moveToThread(thread); thread.started.connect(entry); self.cancel_requested.connect(worker.cancel, Qt.DirectConnection); worker.log.connect(self.log.appendPlainText); worker.finished.connect(thread.quit); worker.finished.connect(worker.deleteLater); thread.finished.connect(thread.deleteLater); thread.finished.connect(self._thread_finished); thread.start()
     def _analysis_complete(self,media):
         self.media=media; self.title_label.setText(media.title); self.meta_label.setText(f"UP主：{media.uploader}    BV：{media.bvid}    AV：{media.aid}    分P：{len(media.parts)}"); self.parts_table.setRowCount(len(media.parts))
         cookie_status=inspect_cookie_status("Bilibili",self.settings.bilibili_cookie_file or self.settings.cookie_file); color={"valid":"#15803d","invalid":"#dc2626","warning":"#b45309"}.get(cookie_status.state,"#687386"); self.cookie_status_label.setText(f"Cookie：{cookie_status.text}"); self.cookie_status_label.setStyleSheet(f"color:{color}")
