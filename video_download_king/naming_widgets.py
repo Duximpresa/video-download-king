@@ -79,17 +79,15 @@ def template_button_widget(target, fields: tuple[tuple[str, str], ...]) -> QWidg
     return container
 
 
-def create_url_action_buttons(target: QLineEdit) -> tuple[QPushButton, QPushButton]:
-    """Create the shared clear/paste controls used by download URL fields."""
-    clear_button = QPushButton("清除")
+def create_url_paste_button(target: QLineEdit) -> QPushButton:
+    """Enable inline clearing and create the URL clipboard control."""
+    target.setClearButtonEnabled(True)
     paste_button = QPushButton("粘贴")
-    clear_button.setProperty("secondary", True)
     paste_button.setProperty("secondary", True)
-    clear_button.clicked.connect(target.clear)
 
     def replace_from_clipboard() -> None:
         target.clear()
         target.setText(QApplication.clipboard().text())
 
     paste_button.clicked.connect(replace_from_clipboard)
-    return clear_button, paste_button
+    return paste_button

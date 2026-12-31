@@ -41,7 +41,9 @@ from .cookie_status import inspect_cookie_status
 from .douyin_page import DouyinPage
 from .xiaohongshu_page import XiaohongshuPage
 from .bilibili_page import BilibiliPage
-from .naming_widgets import create_url_action_buttons, template_button_widget
+from .download_flow import DownloadFlow
+from .batch_page import BatchPage
+from .naming_widgets import create_url_paste_button, template_button_widget
 from .formats import audio_formats, video_formats
 from .models import (
     DownloadRequest,
@@ -91,6 +93,10 @@ class MainWindow(QMainWindow):
         self.resize(1180, 760)
         self._build_menu()
         self._build_ui()
+        self.download_flow = DownloadFlow(self)
+        for page in (self, self.douyin_page, self.bilibili_page, self.xiaohongshu_page):
+            page.download_flow.queue = self.batch_page
+        self.batch_page.can_start = lambda: not any(page.thread for page in (self, self.douyin_page, self.bilibili_page, self.xiaohongshu_page))
         self._apply_settings()
         self._bind_shared_save_path()
         self._check_runtime()
@@ -163,8 +169,8 @@ class MainWindow(QMainWindow):
         url_row.setHorizontalSpacing(6)
         self.url_edit = QLineEdit()
         self.url_edit.setPlaceholderText("粘贴 YouTube、Instagram、TikTok 单视频或 X 单条帖子链接")
-        self.clear_url_button, self.paste_url_button = create_url_action_buttons(self.url_edit)
-        self.analyze_button = QPushButton("分析链接")
+        self.paste_url_button = create_url_paste_button(self.url_edit)
+        self.analyze_button = QPushButton("分析")
         self.analyze_button.clicked.connect(self._analyze)
         self.stop_analysis_button = QPushButton("停止分析")
         self.stop_analysis_button.setProperty("danger", True)
@@ -172,10 +178,9 @@ class MainWindow(QMainWindow):
         self.stop_analysis_button.clicked.connect(self._cancel)
         url_row.addWidget(QLabel("网址"), 0, 0)
         url_row.addWidget(self.url_edit, 0, 1)
-        url_row.addWidget(self.clear_url_button, 0, 2)
-        url_row.addWidget(self.paste_url_button, 0, 3)
-        url_row.addWidget(self.analyze_button, 0, 4)
-        url_row.addWidget(self.stop_analysis_button, 0, 5)
+        url_row.addWidget(self.paste_url_button, 0, 2)
+        url_row.addWidget(self.analyze_button, 0, 3)
+        url_row.addWidget(self.stop_analysis_button, 0, 7)
         url_row.setColumnStretch(1, 1)
         top_layout.addLayout(url_row)
 
@@ -244,7 +249,7 @@ class MainWindow(QMainWindow):
         status_layout.setSpacing(5)
         controls = QGridLayout()
         controls.setHorizontalSpacing(6)
-        self.download_button = QPushButton("开始下载")
+        self.download_button = QPushButton("下载")
         self.download_button.setEnabled(False)
         self.download_button.clicked.connect(self._download)
         self.cancel_button = QPushButton("取消")
@@ -263,7 +268,7 @@ class MainWindow(QMainWindow):
         self.stage_progress.setValue(0)
         self.stage_progress.setFormat("当前阶段 %p%")
         self.progress = self.total_progress
-        controls.addWidget(self.download_button, 0, 0)
+        url_row.addWidget(self.download_button, 0, 4)
         controls.addWidget(self.cancel_button, 0, 1)
         controls.addWidget(self.open_folder_button, 0, 2)
         controls.addWidget(self.total_progress, 0, 3)
@@ -415,15 +420,9 @@ class MainWindow(QMainWindow):
         self.suffix_mode = panel.suffix_mode
         self.custom_suffix = panel.custom_suffix
 
-    @staticmethod
-    def _build_batch_tab() -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        label = QLabel("批量下载将在后续版本开放。\n该页面将复用单链接任务模型和下载服务。")
-        label.setAlignment(Qt.AlignCenter)
-        label.setStyleSheet("font-size:20px;color:#687386")
-        layout.addWidget(label)
-        return page
+    def _build_batch_tab(self) -> QWidget:
+        self.batch_page = BatchPage(self)
+        return self.batch_page
 
     def _apply_settings(self) -> None:
         self.path_edit.setText(str(self.settings.resolved_save_path))
@@ -563,7 +562,7 @@ class MainWindow(QMainWindow):
             path.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve())))
 
-    def _request_from_ui(self) -> DownloadRequest:
+    def _request_from_ui(self, *, for_queue=False) -> DownloadRequest:
         output = Path(self.path_edit.text().strip()).expanduser()
         if not self.url_edit.text().strip():
             raise ValueError("请先输入 YouTube、Instagram、TikTok 视频或 X 帖子网址")
@@ -581,8 +580,8 @@ class MainWindow(QMainWindow):
             },
         )
         transcode = self.transcode_panel.to_config(
-            source_video_bitrate_kbps=self._source_video_bitrate_hint(),
-            source_video_codec=self._source_video_codec_hint(),
+            source_video_bitrate_kbps=None if for_queue else self._source_video_bitrate_hint(),
+            source_video_codec=None if for_queue else self._source_video_codec_hint(),
         )
         video_id = self._selected_format_id(self.video_table)
         audio_id = self._selected_format_id(self.audio_table)
@@ -695,6 +694,8 @@ class MainWindow(QMainWindow):
         worker.failed.connect(self._task_failed)
 
     def _download(self) -> None:
+        if not self.download_flow.download_allowed():
+            return
         if self.thread:
             return
         try:
@@ -725,6 +726,7 @@ class MainWindow(QMainWindow):
             self.worker.resolve_gpu_fallback(answer == QMessageBox.Yes)
 
     def _start_worker(self, worker, run_slot) -> None:
+        self.download_flow.started(self._analysis_running)
         if isinstance(worker, DuplicateDownloadWorker):
             DuplicatePrompt(self, worker)
         thread = QThread(self)
@@ -741,6 +743,7 @@ class MainWindow(QMainWindow):
         thread.start()
 
     def _cancel(self) -> None:
+        self.download_flow.cancel()
         if self.worker:
             self.cancel_button.setEnabled(False)
             self.stop_analysis_button.setEnabled(False)
@@ -752,8 +755,10 @@ class MainWindow(QMainWindow):
         self.worker = None
         self._analysis_running = False
         self._set_busy(False, self.progress_label.text())
+        self.download_flow.thread_finished()
 
     def _analysis_complete(self, media: MediaInfo) -> None:
+        self.download_flow.analysis_complete()
         self._reset_analysis_progress()
         self.media = media
         self.title_label.setText(media.title)
@@ -846,6 +851,7 @@ class MainWindow(QMainWindow):
             table.setItem(row, 1, QTableWidgetItem("不追加音频"))
 
     def _task_failed(self, category: str, message: str) -> None:
+        self.download_flow.analysis_failed(category)
         self._reset_analysis_progress()
         if category == "已取消":
             self.progress_label.setText("分析已取消")
@@ -856,6 +862,7 @@ class MainWindow(QMainWindow):
         QMessageBox.critical(self, f"分析失败：{category}", message)
 
     def _download_complete(self, result: TaskResult) -> None:
+        self.download_flow.download_complete(result)
         if result.success:
             if result.output_directory is not None:
                 self._last_output_dir = result.output_directory
@@ -974,9 +981,12 @@ class MainWindow(QMainWindow):
         self.store.save(self.settings)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self.thread or self.douyin_page.is_busy() or self.xiaohongshu_page.is_busy() or self.bilibili_page.is_busy():
+        if self.thread or self.douyin_page.is_busy() or self.xiaohongshu_page.is_busy() or self.bilibili_page.is_busy() or self.batch_page.thread or self.batch_page.running:
             answer = QMessageBox.question(self, "任务运行中", "任务仍在运行，确定要取消并退出吗？")
             if answer != QMessageBox.Yes:
+                event.ignore()
+                return
+            if not self.batch_page.shutdown():
                 event.ignore()
                 return
             if self.thread:

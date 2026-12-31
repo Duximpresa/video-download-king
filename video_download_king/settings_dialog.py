@@ -109,6 +109,7 @@ class SettingsDialog(QDialog):
         form.addRow("用户名", self.proxy_username)
         form.addRow("密码", self.proxy_password)
         self.test_url = QLineEdit("https://www.google.com/")
+        self.test_url.setClearButtonEnabled(True)
         self.test_url.setPlaceholderText("https://www.google.com/")
         self.test_button = QPushButton("测试网络连通性")
         self.test_button.clicked.connect(self._start_network_test)

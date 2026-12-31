@@ -10,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QToolButton,
     QApplication,
     QComboBox,
     QLineEdit,
@@ -253,6 +254,7 @@ def test_settings_proxy_tab_has_custom_connectivity_test() -> None:
     dialog = SettingsDialog(AppSettings())
     assert dialog.test_url.text() == "https://www.google.com/"
     assert isinstance(dialog.test_url, QLineEdit)
+    assert dialog.test_url.isClearButtonEnabled()
     assert dialog.test_button.text() == "测试网络连通性"
     assert "无需先保存" in dialog.test_result.text()
     dialog.close()
@@ -268,7 +270,9 @@ def test_all_download_url_fields_have_clear_and_replace_paste(monkeypatch) -> No
     pages = [window, window.douyin_page, window.bilibili_page, window.xiaohongshu_page]
     for page in pages:
         page.url_edit.setText("old value")
-        page.clear_url_button.click()
+        assert page.url_edit.isClearButtonEnabled()
+        assert not hasattr(page, "clear_url_button")
+        page.url_edit.findChild(QToolButton).click()
         assert page.url_edit.text() == ""
         QApplication.clipboard().setText("new clipboard value")
         page.url_edit.setText("replace me")

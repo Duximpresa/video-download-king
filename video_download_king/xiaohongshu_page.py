@@ -15,7 +15,8 @@ from .duplicates import DuplicateDownloadWorker, DuplicatePrompt
 from .config import AppSettings, SettingsStore
 from .cookie_status import inspect_cookie_status
 from .models import TaskProgress, TaskResult, XiaohongshuDownloadRequest, XiaohongshuMediaInfo
-from .naming_widgets import create_url_action_buttons, template_button_widget
+from .download_flow import DownloadFlow
+from .naming_widgets import create_url_paste_button, template_button_widget
 from .thumbnail_preview import configure_preview_proxy, thumbnail_request
 from .utils import render_filename_template
 from .xiaohongshu import select_video_asset
@@ -36,16 +37,17 @@ class XiaohongshuPage(QWidget):
         self._last_output_dir: Path | None = None
         self.network = QNetworkAccessManager(self)
         self._build_ui()
+        self.download_flow = DownloadFlow(self)
         self._apply_settings()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self); root.setContentsMargins(8, 7, 8, 7); root.setSpacing(6)
         row = QGridLayout(); row.setHorizontalSpacing(6)
         self.url_edit = QLineEdit(); self.url_edit.setPlaceholderText("粘贴小红书单篇视频、图文、短链接或包含链接的分享文本")
-        self.clear_url_button, self.paste_url_button = create_url_action_buttons(self.url_edit)
-        self.analyze_button = QPushButton("分析笔记"); self.analyze_button.clicked.connect(self._analyze)
+        self.paste_url_button = create_url_paste_button(self.url_edit)
+        self.analyze_button = QPushButton("分析"); self.analyze_button.clicked.connect(self._analyze)
         self.stop_analysis_button = QPushButton("停止分析"); self.stop_analysis_button.setProperty("danger", True); self.stop_analysis_button.setVisible(False); self.stop_analysis_button.clicked.connect(self.cancel)
-        row.addWidget(QLabel("网址"), 0, 0); row.addWidget(self.url_edit, 0, 1); row.addWidget(self.clear_url_button, 0, 2); row.addWidget(self.paste_url_button, 0, 3); row.addWidget(self.analyze_button, 0, 4); row.addWidget(self.stop_analysis_button, 0, 5); row.setColumnStretch(1, 1); root.addLayout(row)
+        row.addWidget(QLabel("网址"), 0, 0); row.addWidget(self.url_edit, 0, 1); row.addWidget(self.paste_url_button, 0, 2); row.addWidget(self.analyze_button, 0, 3); row.addWidget(self.stop_analysis_button, 0, 7); row.setColumnStretch(1, 1); root.addLayout(row)
 
         option_row = QHBoxLayout()
         self.video_preference = QComboBox()
@@ -78,12 +80,12 @@ class XiaohongshuPage(QWidget):
         grid.addWidget(fields, 1, 1, 1, 7); grid.addWidget(self.cover_check, 2, 1, 1, 7); grid.addWidget(QLabel("输出"), 3, 0); grid.addWidget(self.preview_label, 3, 1, 1, 7); grid.setColumnStretch(1, 1); root.addWidget(options)
 
         controls = QGridLayout(); controls.setHorizontalSpacing(6)
-        self.download_button = QPushButton("开始下载"); self.download_button.setEnabled(False); self.download_button.clicked.connect(self._download)
+        self.download_button = QPushButton("下载"); self.download_button.setEnabled(False); self.download_button.clicked.connect(self._download)
         self.cancel_button = QPushButton("取消"); self.cancel_button.setEnabled(False); self.cancel_button.clicked.connect(self.cancel)
         self.open_folder_button = QPushButton("打开保存目录"); self.open_folder_button.setProperty("secondary", True); self.open_folder_button.clicked.connect(self._open_output)
         self.total_progress = QProgressBar(); self.total_progress.setFormat("总任务 %p%")
         self.stage_progress = QProgressBar(); self.stage_progress.setFormat("当前阶段 %p%")
-        controls.addWidget(self.download_button, 0, 0); controls.addWidget(self.cancel_button, 0, 1); controls.addWidget(self.open_folder_button, 0, 2); controls.addWidget(self.total_progress, 0, 3); controls.addWidget(self.stage_progress, 0, 4); controls.setColumnStretch(3, 1); controls.setColumnStretch(4, 1); root.addLayout(controls)
+        row.addWidget(self.download_button, 0, 4); controls.addWidget(self.cancel_button, 0, 1); controls.addWidget(self.open_folder_button, 0, 2); controls.addWidget(self.total_progress, 0, 3); controls.addWidget(self.stage_progress, 0, 4); controls.setColumnStretch(3, 1); controls.setColumnStretch(4, 1); root.addLayout(controls)
         self.progress_label = QLabel("就绪"); root.addWidget(self.progress_label)
         self.log = QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumBlockCount(2000); self.log.setPlaceholderText("小红书分析、图片、实况和视频下载日志会显示在这里"); root.addWidget(self.log, 1)
 
@@ -149,7 +151,7 @@ class XiaohongshuPage(QWidget):
     def _values(self) -> dict[str, str]:
         return {"title": self.media.title if self.media else "小红书笔记", "id": self.media.note_id if self.media else "ID", "author": self.media.author if self.media else "作者", "channel": self.media.author if self.media else "作者", "platform": "小红书", "upload_date": self.media.upload_date if self.media else "", "type": "视频" if not self.media or self.media.media_type == "video" else "图文"}
 
-    def _request(self) -> XiaohongshuDownloadRequest:
+    def _request(self, *, for_queue=False) -> XiaohongshuDownloadRequest:
         if not self.url_edit.text().strip(): raise ValueError("请先粘贴小红书笔记链接或分享文本")
         if not self.path_edit.text().strip(): raise ValueError("请选择保存目录")
         template = self.filename_template.text().strip() or "{title} [{id}]"; render_filename_template(template, self._values())
@@ -165,6 +167,8 @@ class XiaohongshuPage(QWidget):
         worker = XiaohongshuAnalyzeWorker(request); self._start(worker, worker.run); worker.completed.connect(self._analysis_complete); worker.failed.connect(self._failed)
 
     def _download(self) -> None:
+        if not self.download_flow.download_allowed():
+            return
         if self.thread: return
         try: request = self._request()
         except ValueError as exc: QMessageBox.warning(self, "无法下载", str(exc)); return
@@ -172,11 +176,13 @@ class XiaohongshuPage(QWidget):
         worker = XiaohongshuDownloadWorker(request); self._start(worker, worker.run); worker.progress.connect(self._progress); worker.completed.connect(self._complete)
 
     def _start(self, worker, entry) -> None:
+        self.download_flow.started(self._analysis_running)
         if isinstance(worker, DuplicateDownloadWorker):
             DuplicatePrompt(self, worker)
         thread = QThread(self); self.thread = thread; self.worker = worker; worker.moveToThread(thread); thread.started.connect(entry); self.cancel_requested.connect(worker.cancel, Qt.DirectConnection); worker.log.connect(self.log.appendPlainText); worker.finished.connect(thread.quit); worker.finished.connect(worker.deleteLater); thread.finished.connect(thread.deleteLater); thread.finished.connect(self._thread_finished); thread.start()
 
     def _analysis_complete(self, media: XiaohongshuMediaInfo) -> None:
+        self.download_flow.analysis_complete()
         self.media = media; self.title_label.setText(media.title)
         self._refresh_video_versions(media)
         if media.media_type == "video": detail = f"视频资源：{len(media.video_assets)} 个"
@@ -194,10 +200,12 @@ class XiaohongshuPage(QWidget):
         reply.deleteLater()
 
     def _failed(self, category: str, message: str) -> None:
+        self.download_flow.analysis_failed(category)
         self.media = None; self._reset_video_versions(); self._reset_progress(); self._set_busy(False, "分析已取消" if category == "已取消" else message); self.log.appendPlainText(f"[{category}] {message}")
         if category != "已取消": QMessageBox.critical(self, f"小红书分析失败：{category}", message)
 
     def _complete(self, result: TaskResult) -> None:
+        self.download_flow.download_complete(result)
         self._reset_progress(); self._set_busy(False, result.message)
         if result.success:
             if result.output_directory is not None: self._last_output_dir = result.output_directory
@@ -243,11 +251,14 @@ class XiaohongshuPage(QWidget):
 
     def _thread_finished(self) -> None:
         self.thread = None; self.worker = None; self._analysis_running = False; self._set_busy(False, self.progress_label.text())
+        self.download_flow.thread_finished()
 
     def cancel(self) -> None:
+        self.download_flow.cancel()
         if self.worker: self.cancel_button.setEnabled(False); self.stop_analysis_button.setEnabled(False); self.progress_label.setText("正在取消..."); self.cancel_requested.emit()
 
     def is_busy(self) -> bool: return self.thread is not None
 
     def shutdown(self) -> None:
+        self.download_flow.cancel()
         if self.thread: self.cancel_requested.emit(); self.thread.quit(); self.thread.wait(3000)

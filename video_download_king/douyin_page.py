@@ -30,7 +30,8 @@ from .cookie_status import inspect_cookie_status
 from .douyin_workers import DouyinAnalyzeWorker, DouyinDownloadWorker
 from .models import DouyinDownloadRequest, DouyinMediaInfo, TaskProgress, TaskResult
 from .utils import render_filename_template
-from .naming_widgets import create_url_action_buttons, template_button_widget
+from .download_flow import DownloadFlow
+from .naming_widgets import create_url_paste_button, template_button_widget
 from .thumbnail_preview import configure_preview_proxy, thumbnail_request
 
 
@@ -50,6 +51,7 @@ class DouyinPage(QWidget):
         self._thumbnail_candidates: list[str] = []
         self._thumbnail_generation = 0
         self._build_ui()
+        self.download_flow = DownloadFlow(self)
         self._apply_settings()
 
     def _build_ui(self) -> None:
@@ -61,8 +63,8 @@ class DouyinPage(QWidget):
         url_row.setHorizontalSpacing(6)
         self.url_edit = QLineEdit()
         self.url_edit.setPlaceholderText("粘贴抖音单视频、图集链接或包含链接的分享文本")
-        self.clear_url_button, self.paste_url_button = create_url_action_buttons(self.url_edit)
-        self.analyze_button = QPushButton("分析作品")
+        self.paste_url_button = create_url_paste_button(self.url_edit)
+        self.analyze_button = QPushButton("分析")
         self.analyze_button.clicked.connect(self._analyze)
         self.stop_analysis_button = QPushButton("停止分析")
         self.stop_analysis_button.setProperty("danger", True)
@@ -70,10 +72,9 @@ class DouyinPage(QWidget):
         self.stop_analysis_button.clicked.connect(self.cancel)
         url_row.addWidget(QLabel("网址"), 0, 0)
         url_row.addWidget(self.url_edit, 0, 1)
-        url_row.addWidget(self.clear_url_button, 0, 2)
-        url_row.addWidget(self.paste_url_button, 0, 3)
-        url_row.addWidget(self.analyze_button, 0, 4)
-        url_row.addWidget(self.stop_analysis_button, 0, 5)
+        url_row.addWidget(self.paste_url_button, 0, 2)
+        url_row.addWidget(self.analyze_button, 0, 3)
+        url_row.addWidget(self.stop_analysis_button, 0, 7)
         url_row.setColumnStretch(1, 1)
         root.addLayout(url_row)
 
@@ -170,7 +171,7 @@ class DouyinPage(QWidget):
 
         controls = QGridLayout()
         controls.setHorizontalSpacing(6)
-        self.download_button = QPushButton("开始下载")
+        self.download_button = QPushButton("下载")
         self.download_button.setEnabled(False)
         self.download_button.clicked.connect(self._download)
         self.cancel_button = QPushButton("取消")
@@ -186,7 +187,7 @@ class DouyinPage(QWidget):
         self.stage_progress = QProgressBar()
         self.stage_progress.setRange(0, 100)
         self.stage_progress.setFormat("当前阶段 %p%")
-        controls.addWidget(self.download_button, 0, 0)
+        url_row.addWidget(self.download_button, 0, 4)
         controls.addWidget(self.cancel_button, 0, 1)
         controls.addWidget(open_folder, 0, 2)
         controls.addWidget(self.total_progress, 0, 3)
@@ -210,7 +211,7 @@ class DouyinPage(QWidget):
         self.filename_template.setText(self.settings.filename_template)
         self.download_thumbnail_check.setChecked(self.settings.download_thumbnail)
 
-    def _request(self) -> DouyinDownloadRequest:
+    def _request(self, *, for_queue=False) -> DouyinDownloadRequest:
         if not self.url_edit.text().strip():
             raise ValueError("请先粘贴抖音作品链接或分享文本")
         if not self.path_edit.text().strip():
@@ -258,6 +259,8 @@ class DouyinPage(QWidget):
         worker.engine_fallback_requested.connect(self._ask_engine_fallback)
 
     def _download(self) -> None:
+        if not self.download_flow.download_allowed():
+            return
         if self.thread:
             return
         try:
@@ -275,6 +278,7 @@ class DouyinPage(QWidget):
         worker.engine_fallback_requested.connect(self._ask_engine_fallback)
 
     def _start_worker(self, worker, run_slot) -> None:
+        self.download_flow.started(self._analysis_running)
         if isinstance(worker, DuplicateDownloadWorker):
             DuplicatePrompt(self, worker)
         thread = QThread(self)
@@ -291,6 +295,7 @@ class DouyinPage(QWidget):
         thread.start()
 
     def _analysis_complete(self, media: DouyinMediaInfo) -> None:
+        self.download_flow.analysis_complete()
         self._reset_analysis_progress()
         self.media = media
         self.title_label.setText(media.title)
@@ -371,6 +376,7 @@ class DouyinPage(QWidget):
             self.worker.resolve_engine_fallback(answer == QMessageBox.Yes)
 
     def _task_failed(self, category: str, message: str) -> None:
+        self.download_flow.analysis_failed(category)
         self._reset_analysis_progress()
         if category == "已取消":
             self.progress_label.setText("分析已取消")
@@ -381,6 +387,7 @@ class DouyinPage(QWidget):
         QMessageBox.critical(self, f"抖音分析失败：{category}", message)
 
     def _download_complete(self, result: TaskResult) -> None:
+        self.download_flow.download_complete(result)
         if result.success:
             if result.output_directory is not None:
                 self._last_output_dir = result.output_directory
@@ -544,11 +551,13 @@ class DouyinPage(QWidget):
         self.worker = None
         self._analysis_running = False
         self._set_busy(False, self.progress_label.text())
+        self.download_flow.thread_finished()
 
     def is_busy(self) -> bool:
         return self.thread is not None
 
     def cancel(self) -> None:
+        self.download_flow.cancel()
         if self.worker:
             self.cancel_button.setEnabled(False)
             self.stop_analysis_button.setEnabled(False)
@@ -556,6 +565,7 @@ class DouyinPage(QWidget):
             self.cancel_requested.emit()
 
     def shutdown(self) -> None:
+        self.download_flow.cancel()
         if self.thread:
             self.cancel_requested.emit()
             self.thread.quit()
